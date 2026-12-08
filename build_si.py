@@ -2,8 +2,9 @@
 
 ALADIN/SI  ARSO, https://meteo.arso.gov.si/uploads/probase/www/model/data/
            one ZIP per run (00/06/12/18 UTC), hourly GRIB1 files to +72 h, already cut to Slovenia.
-ICON-D2    DWD Open Data, https://opendata.dwd.de/weather/nwp/icon-d2/grib/
-           one bz2 GRIB2 file per field and hour (runs every 3 h, to +48 h), cropped here.
+ICON-D2    DWD Open Data, https://opendata.dwd.de/weather/nwp/v1/m/icon-d2/p/
+           one GRIB2 file per field and hour on the native triangular grid (runs every 3 h,
+           to +48 h), regridded here to 0.02 deg and cropped.
 
 Both are cropped to the ALADIN domain and written in the same sprite format as build.py:
 
@@ -16,7 +17,6 @@ Both are cropped to the ALADIN domain and written in the same sprite format as b
 from __future__ import annotations
 
 import argparse
-import bz2
 import concurrent.futures as cf
 import io
 import json
@@ -39,7 +39,7 @@ UA = {"User-Agent": "europe-weather-viewer/1.0 (static site build)"}
 CACHE = Path(os.environ.get("EW_CACHE", ".cache")) / "si"
 
 ARSO = "https://meteo.arso.gov.si/uploads/probase/www/model/data"
-DWD = "https://opendata.dwd.de/weather/nwp/icon-d2/grib"
+DWD = "https://opendata.dwd.de/weather/nwp/v1/m/icon-d2/p"
 
 # Output domain = the ALADIN/SI product domain (degrees)
 WEST, EAST, SOUTH, NORTH = 11.625, 17.895, 44.642, 47.407
@@ -283,75 +283,122 @@ def build_aladin(out: Path):
 
 
 # ------------------------------------------------------------------------------------- ICON-D2
+# Since late 2026 DWD publishes ICON-D2 only in the new tree
+#   {DWD}/<FIELD>/r/<YYYY-MM-DDTHH:00>/s/PT<hhh>H00M.grib2                     (single level)
+#   {DWD}/<FIELD>/lvt1/100/lv1/<Pa>/r/<run>/s/PT<hhh>H00M.grib2                (pressure level)
+# as uncompressed GRIB2 on the native triangular (unstructured) grid; the old
+# icon-d2/grib/ tree with regular-lat-lon .bz2 files was removed. Cell-centre coordinates
+# come from CLAT/CLON of the same run, and fields are regridded here (nearest cell) onto the
+# 0.02 deg lat/lon grid that the old regular-lat-lon product used.
 
-ICON_SINGLE = {"t_2m": "t2m", "relhum_2m": "rh2m", "u_10m": "u10", "v_10m": "v10", "vmax_10m": "gust",
-               "pmsl": "msl", "clct": "tcc", "tot_prec": "tp", "cape_ml": "cape", "dbz_cmax": "dbz",
-               "hzerocl": "hzerocl", "h_snow": "hsnow"}
-ICON_PRESSURE = {("t", 850): "t850", ("u", 850): "u850", ("v", 850): "v850", ("fi", 500): "z500"}
+ICON_SINGLE = {"T_2M": "t2m", "RELHUM_2M": "rh2m", "U_10M": "u10", "V_10M": "v10", "VMAX_10M": "gust",
+               "PMSL": "msl", "CLCT": "tcc", "TOT_PREC": "tp", "CAPE_ML": "cape", "DBZ_CMAX": "dbz",
+               "HZEROCL": "hzerocl", "H_SNOW": "hsnow"}
+ICON_PRESSURE = {("T", 850): "t850", ("U", 850): "u850", ("V", 850): "v850", ("FI", 500): "z500"}
+ICON_DX = 0.02  # target grid, aligned to the former regular-lat-lon product (lon0 -3.94, lat0 43.18)
 
 
-def icon_url(hh: str, run: str, step: int, field: str, level: int | None) -> str:
-    if level is None:
-        return f"{DWD}/{hh}/{field}/icon-d2_germany_regular-lat-lon_single-level_{run}_{step:03d}_2d_{field}.grib2.bz2"
-    return f"{DWD}/{hh}/{field}/icon-d2_germany_regular-lat-lon_pressure-level_{run}_{step:03d}_{level}_{field}.grib2.bz2"
+def icon_dir(field: str, level: int | None) -> str:
+    return f"{DWD}/{field}" + ("" if level is None else f"/lvt1/100/lv1/{level * 100}") + "/r"
 
 
-def icon_latest() -> tuple[str, str, int]:
-    """(hh, run 'YYYYMMDDHH', last step) of the newest ICON-D2 run that is fully published.
-    A run is uploaded step by step over about an hour, so a run only counts once it reaches
-    +45 h (03 UTC runs end at +45 h, the others at +48 h) in every field folder."""
-    cands = []
-    for h in range(0, 24, 3):
-        hh = f"{h:02d}"
+def icon_url(run: str, step: int, field: str, level: int | None) -> str:
+    return f"{icon_dir(field, level)}/{run}/s/PT{step:03d}H00M.grib2"
+
+
+def icon_latest() -> tuple[str, int]:
+    """(run 'YYYY-MM-DDTHH:00', last step) of the newest ICON-D2 run that is fully published.
+    A run is uploaded step by step over about half an hour, so a run only counts once it
+    reaches +45 h in every field folder."""
+    runs = sorted(set(re.findall(r"(\d{4}-\d\d-\d\dT\d\d:00)/", get(f"{icon_dir('T_2M', None)}/", attempts=3).decode())),
+                  reverse=True)
+    fields = [(f, None) for f in ICON_SINGLE] + sorted(set(ICON_PRESSURE))
+    for run in runs:
         try:
-            lst = get(f"{DWD}/{hh}/t_2m/", attempts=3).decode()
+            lst = get(f"{icon_dir('T_2M', None)}/{run}/s/", attempts=3).decode()
         except Exception:
             continue
-        runs = re.findall(r"regular-lat-lon_single-level_(\d{10})_(\d{3})_2d_t_2m", lst)
-        if runs:
-            run = max(r for r, _ in runs)
-            cands.append((run, hh, max(int(s) for r, s in runs if r == run)))
-    for run, hh, mx in sorted(cands, reverse=True):
+        mx = max((int(x) for x in re.findall(r"PT(\d{3})H00M\.grib2", lst)), default=-1)
         if mx < 45:
             print(f"  ICON-D2 {run}: only +{mx} h published so far, skipped", flush=True)
             continue
-        if all(f"_{run}_{mx:03d}_" in get(f"{DWD}/{hh}/{field}/", attempts=3).decode()
-               for field in list(ICON_SINGLE) + sorted({f for f, _ in ICON_PRESSURE})):
-            return hh, run, mx
+        tag = f"PT{mx:03d}H00M.grib2"
+        try:
+            if all(tag in get(f"{icon_dir(f, lev)}/{run}/s/", attempts=3).decode() for f, lev in fields):
+                return run, mx
+        except urllib.error.HTTPError:
+            pass
+        print(f"  ICON-D2 {run}: not complete in every field yet, skipped", flush=True)
     raise RuntimeError("no complete ICON-D2 run")
 
 
-def icon_fetch(url: str):
+def icon_values(url: str):
+    """Values of the first GRIB message at url (native grid, NaN for missing), or None on 404."""
     try:
-        raw = bz2.decompress(get(url))
+        raw = get(url)
     except urllib.error.HTTPError:
         return None
     for gid in messages(raw):
-        la, lo, v = grid_of(gid)
-        return crop(la, lo, v)
+        v = eccodes.codes_get_values(gid).astype(np.float32)
+        if eccodes.codes_get(gid, "bitmapPresent"):
+            v[v == eccodes.codes_get(gid, "missingValue")] = np.nan
+        return v
     return None
 
 
+class IconRegrid:
+    """Nearest-cell lookup from the native ICON-D2 grid to a regular lat/lon grid over the domain."""
+
+    def __init__(self, run: str):
+        from scipy.spatial import cKDTree
+        clat = icon_values(icon_url(run, 0, "CLAT", None))
+        clon = icon_values(icon_url(run, 0, "CLON", None))
+        if clat is None or clon is None:
+            raise RuntimeError("ICON-D2 CLAT/CLON not available")
+        clon = (clon + 180) % 360 - 180
+        k0 = np.ceil((WEST - 1e-3 + 3.94) / ICON_DX)
+        k1 = np.floor((EAST + 1e-3 + 3.94) / ICON_DX)
+        j0 = np.ceil((SOUTH - 1e-3 - 43.18) / ICON_DX)
+        j1 = np.floor((NORTH + 1e-3 - 43.18) / ICON_DX)
+        self.lons = np.round(-3.94 + np.arange(k0, k1 + 1) * ICON_DX, 4)
+        self.lats = np.round(43.18 + np.arange(j1, j0 - 1, -1) * ICON_DX, 4)  # north -> south
+        m = (clat > SOUTH - 0.2) & (clat < NORTH + 0.2) & (clon > WEST - 0.2) & (clon < EAST + 0.2)
+        idx = np.nonzero(m)[0]
+        c = np.cos(np.radians(46.0))
+        tree = cKDTree(np.column_stack([clon[idx] * c, clat[idx]]))
+        glon, glat = np.meshgrid(self.lons, self.lats)
+        d, nn = tree.query(np.column_stack([glon.ravel() * c, glat.ravel()]))
+        self.index = idx[nn].reshape(glat.shape)
+        self.outside = (d > 0.03).reshape(glat.shape)  # beyond the model domain edge
+
+    def __call__(self, v):
+        if v is None:
+            return None
+        g = v[self.index]
+        g[self.outside] = np.nan
+        return g
+
+
 def build_icon(out: Path, relief_out: Path, workers: int):
-    hh, run, mx = icon_latest()
-    rdt = datetime.strptime(run, "%Y%m%d%H").replace(tzinfo=timezone.utc)
+    run, mx = icon_latest()
+    rdt = datetime.strptime(run, "%Y-%m-%dT%H:%M").replace(tzinfo=timezone.utc)
     steps = list(range(0, mx + 1))
     print(f"ICON-D2 run {rdt:%Y-%m-%d %H} UTC, +{mx} h", flush=True)
+    rg = IconRegrid(run)
+    lats, lons = rg.lats, rg.lons
     jobs = {}
     for s in steps:
         for field, key in ICON_SINGLE.items():
-            jobs[(s, key)] = icon_url(hh, run, s, field, None)
+            jobs[(s, key)] = icon_url(run, s, field, None)
         for (field, lev), key in ICON_PRESSURE.items():
-            jobs[(s, key)] = icon_url(hh, run, s, field, lev)
+            jobs[(s, key)] = icon_url(run, s, field, lev)
     fields = {s: {} for s in steps}
-    lats = lons = None
     t0 = time.time()
     with cf.ThreadPoolExecutor(workers) as ex:
-        futs = {ex.submit(icon_fetch, u): k for k, u in jobs.items()}
+        futs = {ex.submit(lambda u: rg(icon_values(u)), u): k for k, u in jobs.items()}
         for i, fut in enumerate(cf.as_completed(futs), 1):
-            res = fut.result()
-            if res is not None:
-                lats, lons, v = res
+            v = fut.result()
+            if v is not None:
                 fields[futs[fut][0]][futs[fut][1]] = v
             if i % 100 == 0:
                 print(f"  {i}/{len(jobs)} files ({time.time() - t0:.0f}s)", flush=True)
@@ -360,11 +407,10 @@ def build_icon(out: Path, relief_out: Path, workers: int):
 
     # relief (hillshade) + land fraction from time-invariant fields of the same run
     inv = {}
-    for field in ("hsurf", "fr_land"):
-        url = f"{DWD}/{hh}/{field}/icon-d2_germany_regular-lat-lon_time-invariant_{run}_000_0_{field}.grib2.bz2"
-        res = icon_fetch(url)
-        if res is not None:
-            inv[field] = res
+    for field in ("HSURF", "FR_LAND"):
+        v = rg(icon_values(icon_url(run, 0, field, None)))
+        if v is not None:
+            inv[field.lower()] = (lats, lons, v)
     if "hsurf" in inv:
         la, lo, z = inv["hsurf"]
         z = np.nan_to_num(z, nan=0.0)
