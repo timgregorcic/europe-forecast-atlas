@@ -23,6 +23,7 @@
   --coast: #24343c;
   --border: #5f6f77;
   --isobar: #1b2a31;
+  --zero-iso: #0b2a8f;    /* 0 °C isotherm at 850 hPa */
   --flow: rgba(20, 32, 38, 0.75);
   --font-display: "Barlow Condensed", "Arial Narrow", "Roboto Condensed", sans-serif;
   --font-body: "Barlow", "Segoe UI", system-ui, sans-serif;
@@ -316,7 +317,7 @@ const STYLE = {
            ticks:[0,10,20,30,40,50,60], dec:0, legend:"Vsa vodna para v stolpcu zraka nad posamezno točko."},
   cape:   {group:"Višinski podatki", scale:"sqrt", stops:[[0,"#ffe08a00"],[100,"#ffe08a00"],[250,"#ffe08aa8"],[500,"#f7b34fd0"],[1000,"#ec6f3ae6"],[2000,"#c8264aee"],[3500,"#8a1a7aee"],[5000,"#4a0a5aee"]],
            ticks:[500,1000,2000,4000], dec:0, legend:"Energija, ki je na voljo za nevihtne vzgornike (najbolj nestabilna zračna gmota)."},
-  t850:   {group:"Višinski podatki", stops: TEMP, ticks:[-30,-20,-10,0,10,20], dec:1, legend:"Temperatura na približno 1,5 km. 0 °C na tej višini je pogost pokazatelj meje med dežjem in snegom."},
+  t850:   {group:"Višinski podatki", stops: TEMP, ticks:[-30,-20,-10,0,10,20], dec:1, legend:"Temperatura na približno 1,5 km. 0 °C na tej višini (temno modra črta) je pogost pokazatelj meje med dežjem in snegom."},
   z500:   {group:"Višinski podatki", stops:[[480,"#3b2a7ae0"],[500,"#3a52c2e0"],[520,"#4f9be0e0"],[540,"#bfe6e0e0"],[556,"#f2e58ae0"],[568,"#f19447e0"],[580,"#d24a3ae0"],[600,"#8f1238e0"]],
            ticks:[500,520,540,560,580], dec:0, contour:8, legend:"Višina ploskve 500 hPa v dekametrih. Višinske doline so nizko, grebeni visoko."},
   jet250: {group:"Višinski podatki", stops:[[0,"#9fc4e000"],[25,"#9fc4e000"],[35,"#9fc4e0a0"],[45,"#5f9fd6d0"],[55,"#3f6fc8e0"],[65,"#7a4fc0ee"],[80,"#c04fa0ee"],[95,"#e8506aee"],[120,"#f5a05aee"]],
@@ -608,6 +609,21 @@ function drawContours(ctx, res, major, labelFmt) {
   }
 }
 
+// 0 °C isotherm on the 850 hPa temperature layer: dark blue line on a light halo.
+function drawZeroIsotherm(ctx) {
+  const segs = contoursFor("t850", S.frame, 1000).levels.get(0);
+  if (!segs || !segs.length) return;
+  ctx.save(); ctx.lineJoin = "round"; ctx.lineCap = "round";
+  ctx.beginPath();
+  for (let s = 0; s < segs.length; s += 4) {
+    const [x0, y0] = gridToScreen(segs[s], segs[s+1]), [x1, y1] = gridToScreen(segs[s+2], segs[s+3]);
+    ctx.moveTo(x0, y0); ctx.lineTo(x1, y1);
+  }
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.75)"; ctx.lineWidth = 4.6; ctx.stroke();
+  ctx.strokeStyle = css("--zero-iso"); ctx.lineWidth = 2.4; ctx.stroke();
+  ctx.restore();
+}
+
 // Clip line drawing (borders, coast, rivers, towns) to the model's data area.
 function clipDomain(ctx) {
   const g = S.meta.grid, dx = g.dx ?? g.res, dy = g.dy ?? g.res;
@@ -647,6 +663,7 @@ function renderLines() {
       ctx.font = `500 11px ${css("--font-data")}`; ctx.fillText(Math.round(e.v), x, y + 11);
     }
   }
+  if (S.layer === "t850" && S.data.t850) drawZeroIsotherm(ctx);
   if (S.probe) {
     const [x, y] = toScreen(...LCC.fwd(S.probe.lon, S.probe.lat));
     ctx.strokeStyle = css("--sheet"); ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(x, y, 6, 0, 7); ctx.stroke();

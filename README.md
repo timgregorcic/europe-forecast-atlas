@@ -32,7 +32,7 @@ A second page for Slovenia with two high-resolution models, switchable in the pa
 - **ALADIN/SI** (ARSO): from https://meteo.arso.gov.si/uploads/probase/www/model/data/ — one ZIP per
   run (00/06/12/18 UTC), hourly to +72 h, grid about 4.4 × 6.3 km. Layers: 2 m temperature and
   humidity, 10 m wind, pressure, cloud cover, 1 h precipitation, 850 hPa temperature and wind, 500 hPa height.
-- **ICON-D2** (DWD Open Data): from https://opendata.dwd.de/weather/nwp/icon-d2/grib/ — runs every
+- **ICON-D2** (DWD Open Data): from https://opendata.dwd.de/weather/nwp/v1/m/icon-d2/p/ (native triangular grid, regridded to 0.02°) — runs every
   3 h, hourly to +48 h, 0.02° (about 2 km). Adds gusts, snow depth, simulated radar reflectivity,
   CAPE and freezing level. Its model terrain is used for the hillshade under both models.
 

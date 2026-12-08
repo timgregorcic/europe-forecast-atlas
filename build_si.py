@@ -374,8 +374,15 @@ class IconRegrid:
     def __call__(self, v):
         if v is None:
             return None
+        from scipy.ndimage import distance_transform_edt
         g = v[self.index]
         g[self.outside] = np.nan
+        bad = np.isnan(g)
+        if bad.any() and not bad.all():
+            # a few cells on the D2 domain edge carry no value: fill them from the nearest
+            # valid pixel, otherwise they are encoded as the layer minimum (e.g. -40 C)
+            _, (jj, ii) = distance_transform_edt(bad, return_indices=True)
+            g = g[jj, ii]
         return g
 
 

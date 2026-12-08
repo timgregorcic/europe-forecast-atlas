@@ -23,6 +23,7 @@
   --coast: #24343c;
   --border: #5f6f77;
   --isobar: #1b2a31;
+  --zero-iso: #0b2a8f;    /* 0 °C isotherm at 850 hPa */
   --flow: rgba(20, 32, 38, 0.75);
   --river: #3f7fa8;
   --town: #17242b;
@@ -376,7 +377,7 @@ const STYLE = {
            ticks:[100,400,1000,2000,4000], dec:0, legend:"Energija, ki je na voljo za nevihtne vzgornike (mešana plast)."},
   hzerocl:{group:"Višinski podatki", stops:[[0,"#5a2a8ce0"],[500,"#3a52c2e0"],[1000,"#4f9be0e0"],[1500,"#7cc4eae0"],[2000,"#bfe3a3e0"],[2500,"#f2e58ae0"],[3000,"#f7c35ce0"],[3500,"#f19447e0"],[4000,"#e0603ae0"],[5000,"#c4303ae0"]],
            ticks:[500,1000,2000,3000,4000], dec:0, legend:"Nadmorska višina ničte izoterme (meja 0 °C)."},
-  t850:   {group:"Višinski podatki", stops: TEMP, ticks:[-30,-20,-10,0,10,20], dec:1, legend:"Temperatura na približno 1,5 km. 0 °C na tej višini je pogost pokazatelj meje med dežjem in snegom."},
+  t850:   {group:"Višinski podatki", stops: TEMP, ticks:[-30,-20,-10,0,10,20], dec:1, legend:"Temperatura na približno 1,5 km. 0 °C na tej višini (temno modra črta) je pogost pokazatelj meje med dežjem in snegom."},
   wind850:{group:"Višinski podatki", stops:[[0,"#9fc4e000"],[5,"#9fc4e030"],[10,"#9fc4e0a0"],[15,"#5f9fd6d0"],[20,"#3f6fc8e0"],[30,"#7a4fc0ee"],[40,"#c04fa0ee"],[50,"#e8506aee"],[80,"#f5a05aee"]],
            ticks:[5,10,20,30,40], dec:0, flow:"wind850", legend:"Veter na približno 1,5 km (850 hPa), nad večino reliefa."},
   z500:   {group:"Višinski podatki", stops:[[500,"#3a52c2e0"],[520,"#4f9be0e0"],[540,"#bfe6e0e0"],[556,"#f2e58ae0"],[568,"#f19447e0"],[580,"#d24a3ae0"],[600,"#8f1238e0"]],
@@ -748,6 +749,21 @@ function drawContours(ctx, res, major, labelFmt) {
   }
 }
 
+// 0 °C isotherm on the 850 hPa temperature layer: dark blue line on a light halo.
+function drawZeroIsotherm(ctx) {
+  const segs = contoursFor("t850", S.frame, 1000).levels.get(0);
+  if (!segs || !segs.length) return;
+  ctx.save(); ctx.lineJoin = "round"; ctx.lineCap = "round";
+  ctx.beginPath();
+  for (let s = 0; s < segs.length; s += 4) {
+    const [x0, y0] = gridToScreen(segs[s], segs[s+1]), [x1, y1] = gridToScreen(segs[s+2], segs[s+3]);
+    ctx.moveTo(x0, y0); ctx.lineTo(x1, y1);
+  }
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.75)"; ctx.lineWidth = 4.6; ctx.stroke();
+  ctx.strokeStyle = css("--zero-iso"); ctx.lineWidth = 2.4; ctx.stroke();
+  ctx.restore();
+}
+
 // Clip line drawing (borders, coast, rivers, towns) to the model's data area.
 function clipDomain(ctx) {
   const g = S.meta.grid, dx = g.dx ?? g.res, dy = g.dy ?? g.res;
@@ -789,6 +805,7 @@ function renderLines() {
       ctx.font = `500 11px ${css("--font-data")}`; ctx.fillText(Math.round(e.v), x, y + 11);
     }
   }
+  if (S.layer === "t850" && S.data.t850) drawZeroIsotherm(ctx);
   if (S.values && (S.layer === "t2m" || S.layer === "t850")) drawCellValues(ctx);
   if (S.towns) drawTowns(ctx);
   if (PRECIP_IDS.includes(S.layer)) drawPrecipMax(ctx);
