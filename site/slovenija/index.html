@@ -264,7 +264,7 @@ button, select, input { font: inherit; color: inherit; }
 
     <section class="options desk-only" id="optionsDesk" aria-label="Prekrivanje in enote">
       <p class="group-label">Prekrivanje</p>
-      <label class="opt"><input type="checkbox" id="optIsobars" checked> Izobare in središča zračnega tlaka</label>
+      <label class="opt"><input type="checkbox" id="optIsobars" checked> Izobare in središča zračnega tlaka (pri padavinah 1 h izoterme 2 m)</label>
       <label class="opt"><input type="checkbox" id="optFlow"> Tok vetra (10 m)</label>
       <label class="opt"><input type="checkbox" id="optBorders" checked> Meje držav</label>
       <label class="opt"><input type="checkbox" id="optTowns" checked> Kraji in reke</label>
@@ -368,7 +368,7 @@ const STYLE = {
   precip: {group:"Padavine", classes:[0.5,2.5,5,10,20,30,40,50,60,70,80,90,100,150,200],
            colors:["#a6d8f5f0","#5fb4ecf0","#2a7fd6f0","#2bb673f0","#8fcf3cf0","#f4e03ff0","#f6b13af0","#f07f2af0",
                    "#e04a2bf0","#c41f3bf0","#9b1a5ff0","#7a1f8ff0","#a65bd1f0","#e0b4f2f0"],
-           ticks:[0.5,5,20,40,60,80,100], dec:1, legend:"Padavine v zadnji uri, kot količina vode. Razredi (mm): 0,5–2,5, 2,5–5, 5–10, 10–20, nato po 10 do 100, 100–150, 150–200."},
+           ticks:[0.5,5,20,40,60,80,100], dec:1, legend:"Padavine v zadnji uri, kot količina vode. Razredi (mm): 0,5–2,5, 2,5–5, 5–10, 10–20, nato po 10 do 100, 100–150, 150–200. Črte: izoterme temperature 2 m na 2 °C, temno modra je 0 °C."},
   snow:   {group:"Padavine", scale:"sqrt", stops:[[0,"#e8f0ff00"],[0.5,"#e8f0ff00"],[1,"#cfe0ffb8"],[5,"#9db8f5d8"],[10,"#6f7fe0e6"],[20,"#8a4fd0ee"],[50,"#c03fb0ee"],[100,"#ff7fd0f0"],[400,"#ffe0f4f0"]],
            ticks:[1,10,20,50,100,200], dec:0, legend:"Skupna višina snežne odeje."},
   dbz:    {group:"Padavine", stops:[[0,"#a0c8f000"],[8,"#a0c8f000"],[12,"#a0c8f0b0"],[20,"#3f86e0d8"],[28,"#2bb673e6"],[34,"#e8d43aee"],[40,"#f08a24f0"],[46,"#d7263df0"],[52,"#c02ab0f0"],[58,"#7a1aa0f0"],[75,"#f4e6fff0"]],
@@ -750,8 +750,7 @@ function drawContours(ctx, res, major, labelFmt) {
 }
 
 // 0 °C isotherm on the 850 hPa temperature layer: dark blue line on a light halo.
-function drawZeroIsotherm(ctx) {
-  const segs = contoursFor("t850", S.frame, 1000).levels.get(0);
+function drawZeroIsotherm(ctx, segs = contoursFor("t850", S.frame, 1000).levels.get(0)) {
   if (!segs || !segs.length) return;
   ctx.save(); ctx.lineJoin = "round"; ctx.lineCap = "round";
   ctx.beginPath();
@@ -762,6 +761,15 @@ function drawZeroIsotherm(ctx) {
   ctx.strokeStyle = "rgba(255, 255, 255, 0.75)"; ctx.lineWidth = 4.6; ctx.stroke();
   ctx.strokeStyle = css("--zero-iso"); ctx.lineWidth = 2.4; ctx.stroke();
   ctx.restore();
+}
+
+// 2 m temperature isotherms (every 2 °C, 0 °C in dark blue) shown over 1 h precipitation in
+// place of the isobars, so the rain/snow line can be read against the precipitation.
+function drawT2mIsotherms(ctx, ink) {
+  const res = contoursFor("t2m", S.frame, 2);
+  ctx.strokeStyle = ink; ctx.globalAlpha = 0.7; drawContours(ctx, res, 10); ctx.globalAlpha = 1;
+  drawZeroIsotherm(ctx, res.levels.get(0));
+  labelContours(ctx, res, ink, (L) => `${L}°`);
 }
 
 // Clip line drawing (borders, coast, rivers, towns) to the model's data area.
@@ -794,7 +802,7 @@ function renderLines() {
     ctx.globalAlpha = 1;
   }
   const md = S.data.msl;
-  if (S.isobars && md && S.layer !== "z500") {
+  if (S.isobars && md && S.layer !== "z500" && S.layer !== "precip") {
     const res = contoursFor("msl", S.frame, 2);
     ctx.strokeStyle = ink; ctx.globalAlpha = 0.8; drawContours(ctx, res, 10); ctx.globalAlpha = 1;
     labelContours(ctx, res, ink);
@@ -806,6 +814,10 @@ function renderLines() {
     }
   }
   if (S.layer === "t850" && S.data.t850) drawZeroIsotherm(ctx);
+  if (S.isobars && S.layer === "precip") {
+    if (S.data.t2m) drawT2mIsotherms(ctx, ink);
+    else loadLayer("t2m").then(() => renderLines()).catch(() => {});
+  }
   if (S.values && (S.layer === "t2m" || S.layer === "t850")) drawCellValues(ctx);
   if (S.towns) drawTowns(ctx);
   if (PRECIP_IDS.includes(S.layer)) drawPrecipMax(ctx);
@@ -870,7 +882,7 @@ function drawPrecipMax(ctx) {
 // Value labels along contour lines (isobars). Labels sit on the line, turned along it, with a
 // halo that opens a gap in the line. A level gets a new label only far from its previous ones,
 // and no label is placed close to another, so the map does not fill up with numbers.
-function labelContours(ctx, res, ink) {
+function labelContours(ctx, res, ink, label = String) {
   const placed = [], sameGap = 230, anyGap = 70, edge = 28;
   ctx.save();
   ctx.font = `500 10.5px ${css("--font-data")}`; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.lineJoin = "round";
@@ -886,7 +898,7 @@ function labelContours(ctx, res, ink) {
       let a = Math.atan2(y1 - y0, x1 - x0);
       if (a > Math.PI / 2) a -= Math.PI; else if (a < -Math.PI / 2) a += Math.PI;
       ctx.translate(x, y); ctx.rotate(a);
-      ctx.strokeText(String(L), 0, 0); ctx.fillText(String(L), 0, 0);
+      const t = label(L); ctx.strokeText(t, 0, 0); ctx.fillText(t, 0, 0);
       ctx.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
       mine.push([x, y]); placed.push([x, y]);
     }
@@ -1309,7 +1321,8 @@ function hover(sx, sy) {
   const [lon, lat] = LCC.inv(...toProj(sx, sy)), v = valueAt(S.layer, S.frame, lon, lat);
   if (v == null) { tip.hidden = true; return; }
   let txt = `${fmt(S.layer, v)} ${unitOf(S.layer)}`;
-  if (S.isobars && S.layer !== "msl") { const p = valueAt("msl", S.frame, lon, lat); if (p != null) txt += ` · ${Math.round(p)} hPa`; }
+  if (S.isobars && S.layer === "precip") { const t = valueAt("t2m", S.frame, lon, lat); if (t != null) txt += ` · ${t.toFixed(1)} °C`; }
+  else if (S.isobars && S.layer !== "msl") { const p = valueAt("msl", S.frame, lon, lat); if (p != null) txt += ` · ${Math.round(p)} hPa`; }
   tip.textContent = txt; tip.style.left = `${sx}px`; tip.style.top = `${sy}px`; tip.hidden = false;
 }
 
